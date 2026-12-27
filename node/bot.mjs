@@ -166,7 +166,26 @@ function occSymbol(underlying, expiryIso, type, strike) {
   return `${underlying}${y.slice(2)}${m}${d}${type}${strike8}`;
 }
 
+/** Reconcile the fill counter from the venue: paper fills can land after
+ * the order response returns filled_qty 0, so counting only the response
+ * undercounts. Count filled tagged option orders instead. */
+async function reconcileFills(state) {
+  const doc = await api(state, '/v1/orders?limit=100').catch(() => null);
+  const items = doc?.items ?? [];
+  const filled = items.filter(
+    (o) =>
+      String(o.client_order_id ?? '').startsWith('mf1.') &&
+      o.asset_class === 'option' &&
+      Number(o.filled_qty ?? 0) > 0,
+  ).length;
+  if (filled > state.persist.fills) {
+    state.persist.fills = filled;
+    saveState(state);
+  }
+}
+
 async function step(state) {
+  await reconcileFills(state);
   const [account, posList] = await Promise.all([api(state, '/v1/account'), api(state, '/v1/positions')]);
   const equity = Number(account.equity ?? 0);
   if (!Number.isFinite(equity) || equity <= 0) throw new Error('Account equity unavailable or non-positive');
